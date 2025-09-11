@@ -27,6 +27,8 @@ bool enable_undistort = true;
 bool enable_ahrs_initalization = false;
 Eigen::Matrix4d T_imu_lidar;
 
+bool stamp_at_front = true;
+
 // parameters used to synchronize livox time with the external imu
 double timediff_lidar_wrt_imu = 0.0;
 double lidar_timestamp = 0.0;
@@ -109,6 +111,18 @@ void CloudCallBack(const sensor_msgs::PointCloud2::ConstPtr& msg) {
         CloudPtr cloud_ptr(new CloudType());
         cloud_preprocess_ptr->Process(msg, cloud_ptr);
 
+        if ( ! stamp_at_front ) // stamp at end ... but at front expected -> shift them
+        {
+            // iterate through cloud:
+            float t = 0;
+            for ( const auto & pt : cloud_ptr->points )
+                if ( pt.curvature > t )
+                    t = pt.curvature;
+            //lidar_timestamp -= double(t)*1e-3;
+            lidar_timestamp = double(msg->header.stamp.toNSec() - int64_t(t) * 1e3) * 1e-9;
+            cloud_ptr->header.stamp -= uint64_t(t);
+        }
+
         {
           std::lock_guard<std::mutex> lock(buff_mutex);
 
@@ -119,7 +133,7 @@ void CloudCallBack(const sensor_msgs::PointCloud2::ConstPtr& msg) {
           last_lidar_timestamp = lidar_timestamp;
 
           cloud_buff.push_back(
-              std::make_pair(msg->header.stamp.toSec(), cloud_ptr));
+              std::make_pair(lidar_timestamp, cloud_ptr));
         }
 
         // LOG(INFO) << "lidar buff size: " << cloud_buff.size();
@@ -623,6 +637,7 @@ int main(int argc, char** argv) {
   nh.param<double>(
       "point2plane_constraints_gain", point2plane_constraints_gain, 1.0);
   nh.param<bool>("enable_undistort", enable_undistort, true);
+  nh.param<bool>("stamp_at_front", stamp_at_front, true);
   nh.param<bool>("enable_outlier_rejection", enable_outlier_rejection, false);
   nh.param<bool>("enable_acc_correct", enable_acc_correct, false);
   nh.param<bool>("enable_ahrs_initalization", enable_ahrs_initalization, false);
@@ -648,6 +663,7 @@ int main(int argc, char** argv) {
             << "point2plane_constraints_gain: " << point2plane_constraints_gain
             << std::endl
             << "enable_undistort: " << enable_undistort << std::endl
+            << "stamp_at_front: " << stamp_at_front << std::endl
             << "enable_acc_correct: " << enable_acc_correct << std::endl
             << "enable_outlier_rejection: " << enable_outlier_rejection
             << std::endl
